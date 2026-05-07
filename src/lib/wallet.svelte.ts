@@ -144,15 +144,6 @@ function createWallet() {
     const picked = pickProvider();
     if (!picked) throw new Error('Install MetaMask to play.');
 
-    if (mipdStore) {
-      const announced = mipdStore.getProviders();
-      console.log(
-        '[wallet] EIP-6963 announced:',
-        announced.map((d) => `${d.info.name} (${d.info.rdns})`)
-      );
-    }
-    console.log('[wallet] picked provider:', providerName(picked) ?? '(legacy window.ethereum)');
-
     connecting = true;
     error = null;
     try {

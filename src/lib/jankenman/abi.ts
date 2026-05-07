@@ -19,6 +19,18 @@ export const JANKENMAN_ABI = parseAbi([
   'function lpAssets() view returns (uint256)',
   'function totalShares() view returns (uint256)',
   'function sharesOf(address) view returns (uint256)',
+  // Custom errors — listed so viem can decode reverts into a useful name
+  // instead of surfacing the raw selector.
+  'error BadHand()',
+  'error BetTooSmall()',
+  'error PoolTooShallow()',
+  'error ZeroAmount()',
+  'error NoShares()',
+  'error NoCredits()',
+  'error NotAuthorized()',
+  'error SessionExpired()',
+  'error GasFundExceedsValue()',
+  'error TransferFailed()',
   // Events
   'event LPDeposited(address indexed lp, uint256 amount, uint256 sharesMinted, uint256 totalShares, uint256 lpAssets)',
   'event LPWithdrawn(address indexed lp, uint256 sharesBurned, uint256 amount, uint256 totalShares, uint256 lpAssets)',

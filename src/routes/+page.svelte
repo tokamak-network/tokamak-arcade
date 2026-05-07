@@ -157,9 +157,11 @@
   <title>{i18n.t('landing.title')}</title>
 </svelte:head>
 
-<div id="topbar">
-  <Topbar hubHref="/" />
-</div>
+<header class="page-header">
+  <div class="page-header-inner">
+    <Topbar hubHref="/" />
+  </div>
+</header>
 
 <main>
   <section class="hero">
@@ -312,6 +314,7 @@
       aria-modal="true"
       aria-labelledby="wallet-dialog-title"
       onclick={(e) => e.stopPropagation()}
+      onkeydown={(e) => e.stopPropagation()}
       tabindex="-1"
     >
       <div class="wd-icon" aria-hidden="true">
@@ -363,37 +366,47 @@
       var(--cream);
     background-attachment: fixed;
   }
-  :global(body > #topbar) {
+  .page-header {
     position: sticky;
     top: 0;
     z-index: 50;
-    background: rgba(11, 15, 23, 0.85);
+    padding: 14px 0;
+    background: color-mix(in srgb, var(--ds-bg-base) 84%, transparent);
     backdrop-filter: saturate(140%) blur(12px);
     -webkit-backdrop-filter: saturate(140%) blur(12px);
-    padding: 14px 32px 0;
+    border-bottom: 1px solid var(--ds-border-subtle);
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.32);
   }
-  :global(body > #topbar .tokamak-topbar) {
+  .page-header-inner {
+    max-width: 1280px;
     margin: 0 auto;
+    padding: 0 32px;
+  }
+  .page-header :global(.tokamak-topbar) {
+    margin: 0 auto;
+    padding: 0;
+    border-bottom: 0;
   }
   main {
     padding: 0 32px;
   }
 
   .hero {
+    width: 100%;
     max-width: 1280px;
-    margin: 16px auto 80px;
+    margin: 32px auto 80px;
     border-radius: var(--radius-xl);
     background:
       radial-gradient(700px 420px at 90% 20%, rgba(42, 114, 229, 0.18), transparent 65%),
       radial-gradient(560px 360px at 0% 100%, rgba(111, 168, 255, 0.16), transparent 70%),
       linear-gradient(160deg, #0f1623 0%, #0b0f17 100%);
     border: 1px solid var(--line-1);
-    padding: 56px 56px 56px;
+    padding: clamp(42px, 5svh, 58px) clamp(36px, 4.4vw, 56px);
     position: relative;
     overflow: hidden;
     display: grid;
     grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
-    align-items: start;
+    align-items: center;
     gap: 48px;
   }
   .hero::after {
@@ -572,6 +585,8 @@
   .hero-feature .mascot {
     transform: scale(2.1);
     filter: drop-shadow(0 12px 24px rgba(0, 0, 0, 0.45));
+    position: relative;
+    z-index: 2;
   }
 
   @media (max-width: 960px) {
@@ -631,11 +646,6 @@
   }
   .section-head .head-link:hover::after {
     transform: translateX(4px);
-  }
-
-  .scroll-row.row-featured > .tile {
-    width: 360px;
-    min-height: 340px;
   }
 
   .tile {
@@ -744,22 +754,9 @@
     margin-top: 4px;
     display: -webkit-box;
     -webkit-line-clamp: 2;
+    line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
-  }
-
-  .row-featured .tile .art {
-    aspect-ratio: 16 / 9;
-  }
-  .row-featured .tile .art :global(svg) {
-    transform: scale(1.7);
-  }
-  .row-featured .tile:hover .art :global(svg) {
-    transform: scale(1.85);
-  }
-
-  .tile.janken {
-    --accent: var(--tk-blue);
   }
 
   .tile.soon {
@@ -774,7 +771,7 @@
       ),
       var(--accent);
   }
-  .tile.soon .badge.soon-badge {
+  .tile.soon .soon-badge {
     background: rgba(11, 15, 23, 0.65);
     color: rgba(255, 255, 255, 0.85);
     border-color: rgba(255, 255, 255, 0.15);
@@ -886,85 +883,6 @@
     line-height: 1.6;
   }
 
-  .final-cta {
-    max-width: 1280px;
-    margin: 0 auto 64px;
-    padding: 64px 56px;
-    background:
-      radial-gradient(700px 360px at 100% 0%, rgba(42, 114, 229, 0.18), transparent 65%),
-      linear-gradient(160deg, #131927 0%, #0b0f17 100%);
-    border: 1px solid var(--line-1);
-    border-radius: var(--radius-xl);
-    position: relative;
-    overflow: hidden;
-    display: grid;
-    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
-    gap: 48px;
-    align-items: center;
-  }
-  @media (max-width: 820px) {
-    .final-cta {
-      grid-template-columns: 1fr;
-      padding: 40px 28px;
-      gap: 28px;
-    }
-  }
-
-  .final-cta .kicker {
-    font-family: var(--font-mono);
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    color: var(--tk-blue);
-    margin-bottom: 14px;
-    display: inline-flex;
-    align-items: center;
-    gap: 10px;
-  }
-  .final-cta .kicker::before {
-    content: '';
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--tk-blue);
-    box-shadow: 0 0 0 4px var(--glow);
-  }
-  .final-cta h2 {
-    font-family: var(--font-sans);
-    font-weight: 700;
-    font-size: clamp(28px, 4vw, 48px);
-    line-height: 1.05;
-    letter-spacing: -0.02em;
-    color: var(--ink);
-  }
-  .final-cta p {
-    color: var(--ink-soft);
-    font-size: 15.5px;
-    font-weight: 400;
-    line-height: 1.6;
-    margin-top: 14px;
-    max-width: 60ch;
-  }
-  .final-cta p :global(code) {
-    background: rgba(255, 255, 255, 0.08);
-    color: #fff;
-    font-size: 0.9em;
-  }
-  .final-cta .cta-side {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    align-items: flex-start;
-  }
-  .final-cta .stat {
-    font-family: var(--font-mono);
-    font-size: 11px;
-    color: var(--ink-faint);
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-  }
-
   .site-footer {
     max-width: 1280px;
     margin: 32px auto 24px;
@@ -1047,24 +965,19 @@
     font-size: 11px;
     letter-spacing: 0.04em;
   }
-  .footer-bottom a {
-    color: var(--ink-soft);
-    text-decoration: none;
-  }
-  .footer-bottom a:hover {
-    color: var(--tk-blue);
-  }
-
   @media (max-width: 820px) {
     main {
       padding: 0 16px;
     }
-    :global(body > #topbar) {
-      padding: 10px 16px 0;
+    .page-header {
+      padding: 12px 0;
+    }
+    .page-header-inner {
+      padding: 0 16px;
     }
     .hero {
       padding: 32px 20px 40px;
-      margin: 12px auto 56px;
+      margin: 20px auto 56px;
     }
     .section {
       margin-bottom: 64px;
@@ -1195,6 +1108,336 @@
     to {
       opacity: 1;
       transform: translateY(0) scale(1);
+    }
+  }
+
+  /* Proof Arcade skin: ticket-strip geometry + verifier terminal panels. */
+  :global(html),
+  :global(body) {
+    background:
+      linear-gradient(
+        145deg,
+        var(--ds-bg-base) 0%,
+        color-mix(in srgb, var(--ds-bg-raised) 78%, var(--ds-accent-proof) 22%) 44%,
+        var(--color-carbon-990) 100%
+      ),
+      var(--verifier-grid);
+    background-size: auto, 48px 48px;
+    background-attachment: fixed;
+  }
+
+  main {
+    position: relative;
+  }
+
+  main::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0.05;
+    background-image:
+      repeating-linear-gradient(
+        -18deg,
+        transparent 0 18px,
+        color-mix(in srgb, var(--ds-accent-proof) 16%, transparent) 18px 19px,
+        transparent 19px 36px
+      );
+    mix-blend-mode: screen;
+  }
+
+  .hero,
+  .feature,
+  .tile,
+  .wallet-dialog {
+    box-shadow: var(--panel-shadow);
+  }
+
+  .hero {
+    min-height: 740px;
+    margin: 32px auto 80px;
+    align-items: center;
+    border-radius: var(--radius-4);
+    border: 1px solid var(--ds-border-default);
+    background:
+      radial-gradient(780px 460px at 86% 18%, color-mix(in srgb, var(--ds-accent-proof) 20%, transparent), transparent 68%),
+      radial-gradient(620px 380px at 2% 90%, color-mix(in srgb, var(--ds-accent-led) 10%, transparent), transparent 70%),
+      linear-gradient(
+        90deg,
+        color-mix(in srgb, var(--ds-accent-proof) 7%, transparent) 0 1px,
+        transparent 1px 100%
+      ),
+      linear-gradient(
+        135deg,
+        color-mix(in srgb, var(--ds-surface-2) 84%, var(--ds-accent-proof) 16%) 0%,
+        var(--ds-bg-base) 58%,
+        var(--ds-surface-1) 100%
+      );
+    background-size: auto, auto, 72px 100%, auto;
+  }
+
+  .hero::after {
+    background-image:
+      linear-gradient(color-mix(in srgb, var(--ds-accent-proof) 10%, transparent) 1px, transparent 1px),
+      linear-gradient(90deg, color-mix(in srgb, var(--ds-accent-led) 8%, transparent) 1px, transparent 1px);
+    background-size: 48px 48px;
+    mask-image: linear-gradient(90deg, transparent 0%, #000 20%, #000 80%, transparent 100%);
+    opacity: 0.48;
+  }
+
+  .hero .eyebrow,
+  .section-kicker {
+    color: var(--mint);
+    letter-spacing: 0;
+  }
+
+  .hero .eyebrow {
+    border-radius: 7px;
+    border-color: color-mix(in srgb, var(--ds-accent-led) 34%, transparent);
+    background: color-mix(in srgb, var(--ds-accent-led) 8%, transparent);
+    box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--ds-accent-led) 12%, transparent);
+  }
+
+  .hero .eyebrow .live-dot {
+    background: var(--mint);
+    box-shadow:
+      0 0 0 4px color-mix(in srgb, var(--ds-accent-led) 18%, transparent),
+      0 0 18px color-mix(in srgb, var(--ds-accent-led) 50%, transparent);
+  }
+
+  .hero h1 {
+    max-width: 13ch;
+    font-size: 5.05rem;
+    letter-spacing: 0;
+    text-wrap: balance;
+  }
+
+  .hero :global(h1 .kw),
+  .hero .lede :global(code),
+  .feature p :global(code) {
+    color: var(--ds-accent-play);
+    background: color-mix(in srgb, var(--ds-accent-play) 11%, transparent);
+    border: 1px solid color-mix(in srgb, var(--ds-accent-play) 18%, transparent);
+  }
+
+  .hero :global(h1 .kw) {
+    background: transparent;
+    border: 0;
+    color: var(--ds-accent-play);
+    text-shadow: 0 0 30px var(--ds-glow-play);
+  }
+
+  .hero .lede {
+    color: var(--ink-soft);
+    font-size: 1.05rem;
+  }
+
+  .btn-primary,
+  .btn-ghost {
+    border-radius: var(--radius-2);
+    letter-spacing: 0;
+  }
+
+  .btn-primary {
+    background: var(--button-primary-bg);
+    border-color: var(--button-primary-border);
+    color: var(--button-primary-text);
+    box-shadow: 4px 4px 0 var(--color-carbon-990);
+  }
+
+  .btn-primary:hover {
+    background: var(--button-primary-hover);
+    border-color: var(--button-primary-border);
+    color: var(--button-primary-text);
+    box-shadow: 5px 5px 0 var(--color-carbon-990), 0 0 0 6px var(--ds-glow-play-soft);
+  }
+
+  .btn-ghost {
+    background: var(--button-secondary-bg);
+  }
+
+  .hero-feature {
+    border-radius: var(--radius-4);
+    border: var(--border-bold) solid var(--color-carbon-990);
+    background:
+      radial-gradient(circle at 30% 18%, rgba(255, 255, 255, 0.16), transparent 40%),
+      linear-gradient(180deg, var(--ds-accent-proof) 0%, var(--ds-accent-danger) 58%, #182a66 100%);
+    box-shadow:
+      8px 8px 0 var(--color-carbon-990),
+      0 28px 58px rgba(0, 0, 0, 0.44),
+      0 0 0 1px var(--ds-border-default);
+    transform: rotate(-1.2deg);
+    isolation: isolate;
+  }
+
+  .hero-feature::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: repeating-linear-gradient(
+      -45deg,
+      rgba(255, 255, 255, 0.11) 0 10px,
+      transparent 10px 24px
+    );
+    opacity: 0.28;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  .hero-feature .badge {
+    border-radius: 6px;
+    background: var(--ds-bg-base);
+    color: var(--ds-text-primary);
+    z-index: 2;
+  }
+
+  .hero-feature .meta {
+    background: linear-gradient(0deg, rgba(9, 8, 6, 0.82), transparent);
+    z-index: 2;
+  }
+
+  .hero-feature .meta h3,
+  .section-head h2,
+  .feature h3,
+  .tile .body h4,
+  .wallet-dialog h3 {
+    letter-spacing: 0;
+  }
+
+  .section-head {
+    border-top: 1px solid var(--ds-border-default);
+    padding-top: 18px;
+  }
+
+  .section-head h2 {
+    font-size: 2rem;
+  }
+
+  .feature {
+    border-radius: 12px;
+    border-color: var(--panel-border);
+    background: var(--panel-bg);
+  }
+
+  .feature::before {
+    height: 4px;
+    background: repeating-linear-gradient(
+      90deg,
+      var(--tk-blue) 0 18px,
+      var(--mint) 18px 36px,
+      var(--coral) 36px 54px,
+      var(--lavender) 54px 72px
+    );
+    opacity: 1;
+  }
+
+  .feature .icon {
+    color: var(--button-primary-text);
+    border-radius: 8px;
+    background: var(--button-primary-bg);
+    border-color: var(--button-primary-border);
+    box-shadow: 3px 3px 0 var(--color-carbon-990);
+  }
+
+  .tile {
+    width: 264px;
+    border-radius: 12px;
+    border-color: var(--panel-border);
+    background: var(--ds-surface-1);
+  }
+
+  .tile .art {
+    background:
+      repeating-linear-gradient(
+        135deg,
+        color-mix(in srgb, var(--ds-bg-base) 86%, transparent) 0 12px,
+        transparent 12px 24px
+      ),
+      var(--accent);
+  }
+
+  .tile .art::after {
+    background:
+      linear-gradient(180deg, transparent 50%, color-mix(in srgb, var(--ds-bg-base) 68%, transparent) 100%),
+      linear-gradient(90deg, rgba(255, 247, 223, 0.16) 0 1px, transparent 1px);
+    background-size: auto, 22px 100%;
+  }
+
+  .tile .body h4 .badge,
+  .tile .art .pin {
+    border-radius: 5px;
+    letter-spacing: 0;
+  }
+
+  .tile .body .meta,
+  .tile .body .desc,
+  .footer-bottom,
+  .footer-col a,
+  .wallet-dialog .wd-body {
+    letter-spacing: 0;
+  }
+
+  .site-footer {
+    border-top-color: var(--panel-border);
+  }
+
+  .footer-brand .logo-chip {
+    background: var(--butter);
+    border: 1px solid var(--button-primary-border);
+    border-radius: 50%;
+    padding: 3px;
+  }
+
+  .footer-brand .logo-chip img,
+  .wallet-dialog .wd-icon .logo-chip img {
+    filter: brightness(0);
+  }
+
+  .wallet-dialog {
+    background:
+      repeating-linear-gradient(
+        135deg,
+        color-mix(in srgb, var(--ds-accent-play) 8%, transparent) 0 12px,
+        transparent 12px 26px
+      ),
+      linear-gradient(160deg, color-mix(in srgb, var(--ds-surface-2) 74%, var(--ds-accent-play) 26%) 0%, var(--ds-bg-base) 100%);
+    border-color: var(--ds-border-default);
+  }
+
+  .wallet-dialog .wd-icon {
+    background: var(--button-primary-bg);
+    border-color: var(--button-primary-border);
+    border-radius: 50%;
+  }
+
+  @media (max-width: 960px) {
+    .hero {
+      min-height: auto;
+      margin: 24px auto 64px;
+    }
+
+    .hero h1 {
+      font-size: 4rem;
+    }
+  }
+
+  @media (max-width: 820px) {
+    .hero {
+      margin: 20px auto 56px;
+    }
+  }
+
+  @media (max-width: 640px) {
+    .hero h1 {
+      font-size: 3rem;
+    }
+
+    .hero-feature {
+      box-shadow: 6px 6px 0 var(--color-carbon-990);
+    }
+
+    .footer-main {
+      grid-template-columns: 1fr;
     }
   }
 </style>

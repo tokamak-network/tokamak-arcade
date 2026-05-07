@@ -50,13 +50,13 @@
   // Status LED
   let statusKind = $state<'' | 'win' | 'lose' | 'draw'>('');
   let statusText = $state<string>('');
-  let statusHtml = $state<boolean>(false);
 
   // Sidebar navigation
   let activeView = $state<'game' | 'lp' | 'leaderboard'>('game');
 
   // KPIs / pool
   let kpiTvl = $state('—');
+  let kpiShares = $state('—');
   let kpiPrice = $state('1.0000');
   let kpiVrf = $state('—');
   let posShares = $state('—');
@@ -129,10 +129,19 @@
     displayResultClass = kind ? (`result-${kind}` as const) : '';
   }
 
-  function setStatus(kind: '' | 'win' | 'lose' | 'draw', text: string, html = false) {
+  function setStatus(kind: '' | 'win' | 'lose' | 'draw', text: string) {
     statusKind = kind;
     statusText = text;
-    statusHtml = html;
+  }
+
+  function errorMessage(err: unknown, fallback = 'failed') {
+    const e = err as {
+      cause?: { shortMessage?: string };
+      shortMessage?: string;
+      details?: string;
+      message?: string;
+    };
+    return e?.cause?.shortMessage || e?.shortMessage || e?.details || e?.message || fallback;
   }
 
   // ─── Wheel animation ──────────────────────────────────────────────
@@ -209,6 +218,7 @@
       const myPct = poolEth === 0 ? 0 : (myClaimEth / poolEth) * 100;
 
       kpiTvl = poolEth.toFixed(4);
+      kpiShares = sharesEth.toFixed(4);
       kpiPrice = sharesEth === 0 ? '1.000000' : (poolEth / sharesEth).toFixed(6);
 
       posShares = myShareEth.toFixed(4);
@@ -316,9 +326,10 @@
 
     let liveValidUntil = 0n,
       liveCredits = 0n,
-      liveGas = 0n;
+      liveGas = 0n,
+      liveLpAssets = 0n;
     try {
-      [liveValidUntil, liveCredits, liveGas] = await Promise.all([
+      [liveValidUntil, liveCredits, liveGas, liveLpAssets] = await Promise.all([
         pub.readContract({
           address: CONFIG.jankenman,
           abi: ABI,
@@ -331,7 +342,12 @@
           functionName: 'credits',
           args: [me]
         }),
-        pub.getBalance({ address: session.account.address })
+        pub.getBalance({ address: session.account.address }),
+        pub.readContract({
+          address: CONFIG.jankenman,
+          abi: ABI,
+          functionName: 'lpAssets'
+        })
       ]);
     } catch (err) {
       console.error('[preflight]', err);
@@ -351,7 +367,19 @@
       return;
     }
     if (liveGas === 0n) {
-      setStatus('lose', 'SESSION KEY OUT OF GAS · end session & restart');
+      setStatus('lose', 'GAS BALANCE EMPTY · restart to continue');
+      return;
+    }
+    // Mirror the on-chain PoolTooShallow guard so we surface a clear
+    // message before the contract reverts. Matches `_play`:
+    //   bet * 20 * 10_000 > lpAssets * MAX_PAYOUT_BPS  (MAX_PAYOUT_BPS = 1000)
+    //   ⇒ bet must be ≤ lpAssets / 200
+    const maxBet = liveLpAssets / 200n;
+    if (betWei > maxBet) {
+      setStatus(
+        'lose',
+        `POOL TOO SHALLOW · max bet ${formatEther(maxBet)} ETH · pool ${formatEther(liveLpAssets)} ETH`
+      );
       return;
     }
 
@@ -388,13 +416,22 @@
       setStatus('', i18n.t('janken.waiting'));
       const receipt = await pub.waitForTransactionReceipt({ hash });
 
-      let evArgs: any;
+      type PlayedEventArgs = {
+        outcome: number | bigint;
+        multiplier: number | bigint;
+        bet: bigint;
+        payout: bigint;
+        playerHand: number | bigint;
+        houseHand: number | bigint;
+        randomness: bigint;
+      };
+      let evArgs: PlayedEventArgs | null = null;
       for (const log of receipt.logs) {
         if (log.address.toLowerCase() !== CONFIG.jankenman.toLowerCase()) continue;
         try {
           const dec = decodeEventLog({ abi: ABI, data: log.data, topics: log.topics });
           if (dec.eventName === 'Played') {
-            evArgs = dec.args as any;
+            evArgs = dec.args as unknown as PlayedEventArgs;
             break;
           }
         } catch {}
@@ -447,16 +484,10 @@
         startCycling();
         setStatus('', i18n.t('janken.ready'));
       }, 3000);
-    } catch (err: any) {
+    } catch (err) {
       console.error('[play]', err);
       stopCycling();
-      const msg =
-        err?.cause?.shortMessage ||
-        err?.shortMessage ||
-        err?.details ||
-        err?.message ||
-        'failed';
-      setStatus('lose', String(msg).slice(0, 160));
+      setStatus('lose', errorMessage(err).slice(0, 160));
     } finally {
       busy = false;
     }
@@ -537,16 +568,27 @@
       await wallet.ensureChain();
       const walletChain = (await wallet.provider!.request({ method: 'eth_chainId' })) as string;
       const expectedChain = '0x' + CONFIG.chainId.toString(16);
-      console.log('[startSession] wallet chainId:', walletChain, 'expected:', expectedChain);
       if (walletChain.toLowerCase() !== expectedChain.toLowerCase()) {
         throw new Error('CHAIN_MISMATCH');
       }
-      console.log('[startSession] calling writeContract', {
-        account: wallet.account,
-        sessionKey: session.account.address,
-        validUntil: validUntil.toString(),
-        gasFundWei: gasFundWei.toString(),
-        valueWei: total.toString()
+      // Simulate + estimate via the HTTP public client. Doing this through
+      // the injected wallet transport occasionally returns a null block,
+      // which makes viem's internal `{ gasLimit }` destructure throw.
+      await pub.simulateContract({
+        account: wallet.account!,
+        address: CONFIG.jankenman,
+        abi: ABI,
+        functionName: 'startSession',
+        args: [session.account.address, validUntil, gasFundWei],
+        value: total
+      });
+      const gasEstimate = await pub.estimateContractGas({
+        account: wallet.account!,
+        address: CONFIG.jankenman,
+        abi: ABI,
+        functionName: 'startSession',
+        args: [session.account.address, validUntil, gasFundWei],
+        value: total
       });
       const writePromise = wallet.wallet!.writeContract({
         account: wallet.account!,
@@ -555,38 +597,38 @@
         abi: ABI,
         functionName: 'startSession',
         args: [session.account.address, validUntil, gasFundWei],
-        value: total
+        value: total,
+        gas: (gasEstimate * 12n) / 10n
       });
       const timeoutPromise = new Promise<never>((_, reject) => {
         timeoutHandle = setTimeout(() => reject(new Error('WALLET_TIMEOUT')), 60_000);
       });
       const hash = await Promise.race([writePromise, timeoutPromise]);
       if (timeoutHandle) clearTimeout(timeoutHandle);
-      console.log('[startSession] tx hash:', hash);
       try {
         await pub.waitForTransactionReceipt({ hash, timeout: 30_000 });
-      } catch (e: any) {
-        if (e?.name === 'WaitForTransactionReceiptTimeoutError') {
+      } catch (e) {
+        if ((e as { name?: string })?.name === 'WaitForTransactionReceiptTimeoutError') {
           throw new Error('RECEIPT_TIMEOUT');
         }
         throw e;
       }
-      console.log('[startSession] receipt mined');
       modalOpen = false;
       await refreshSession();
       await refreshPool();
       setStatus('', i18n.t('janken.session.ready'));
-    } catch (err: any) {
+    } catch (err) {
       if (timeoutHandle) clearTimeout(timeoutHandle);
-      if (err?.message === 'WALLET_TIMEOUT') {
+      const msg = errorMessage(err);
+      if (msg === 'WALLET_TIMEOUT') {
         alert(i18n.t('janken.modal.walletTimeout'));
-      } else if (err?.message === 'RECEIPT_TIMEOUT') {
+      } else if (msg === 'RECEIPT_TIMEOUT') {
         alert(i18n.t('janken.modal.receiptTimeout'));
-      } else if (err?.message === 'CHAIN_MISMATCH') {
+      } else if (msg === 'CHAIN_MISMATCH') {
         alert(i18n.t('janken.modal.chainMismatch'));
       } else {
         console.error('[startSession]', err);
-        alert(err?.shortMessage || err?.message || 'failed');
+        alert(msg);
       }
     } finally {
       modalSigning = false;
@@ -621,8 +663,8 @@
       });
       await pub.waitForTransactionReceipt({ hash });
       await refreshSession();
-    } catch (err: any) {
-      alert(err?.shortMessage || err?.message);
+    } catch (err) {
+      alert(errorMessage(err));
     }
   }
 
@@ -679,9 +721,9 @@
       }
       await refreshSession();
       await refreshPool();
-    } catch (err: any) {
+    } catch (err) {
       console.error('[end]', err);
-      alert(err?.shortMessage || err?.message);
+      alert(errorMessage(err));
     }
   }
 
@@ -713,9 +755,9 @@
       });
       await pub.waitForTransactionReceipt({ hash });
       await refreshPool();
-    } catch (err: any) {
+    } catch (err) {
       console.error(err);
-      alert(err?.shortMessage || err?.message || 'failed');
+      alert(errorMessage(err));
     }
   }
 
@@ -748,9 +790,9 @@
       });
       await pub.waitForTransactionReceipt({ hash });
       await refreshPool();
-    } catch (err: any) {
+    } catch (err) {
       console.error(err);
-      alert(err?.shortMessage || err?.message || 'failed');
+      alert(errorMessage(err));
     }
   }
 
@@ -778,9 +820,9 @@
     if (wallet.account) return;
     try {
       await wallet.connect();
-    } catch (err: any) {
+    } catch (err) {
       console.error('[connect]', err);
-      alert(err?.message ?? String(err));
+      alert(errorMessage(err));
     }
   }
 
@@ -789,6 +831,22 @@
   const evNum = $derived(-0.07 * betNum);
   const expectedPayoutOnWin = $derived(betNum * 1.79); // E[M|win] = 1.79
   const fmt = (x: number) => (x >= 100 ? x.toFixed(2) : x >= 10 ? x.toFixed(3) : x.toFixed(4));
+  const lpPoolNum = $derived(Number(poolTotal || '0'));
+  const lpYouNum = $derived(Number(poolYou || '0'));
+  const lpDepositNum = $derived(Number(lpAmount || '0'));
+  const lpWithdrawNum = $derived(Number(lpWithdrawShares || '0'));
+  const lpMaxPayoutCap = $derived(lpPoolNum > 0 ? (lpPoolNum * 0.1).toFixed(4) : '—');
+  const lpAfterDepositPct = $derived.by(() => {
+    if (lpDepositNum <= 0) return '—';
+    const nextPool = lpPoolNum + lpDepositNum;
+    if (nextPool <= 0) return '—';
+    return (((lpYouNum + lpDepositNum) / nextPool) * 100).toFixed(2) + '%';
+  });
+  const lpWithdrawValue = $derived.by(() => {
+    const price = Number(kpiPrice || '0');
+    if (lpWithdrawNum <= 0 || price <= 0) return '—';
+    return (lpWithdrawNum * price).toFixed(6) + ' ETH';
+  });
   const playDisabled = $derived(busy || selectedHand === null || !sessionActive);
   const sessionRemainingLabel = $derived.by(() => {
     if (!sessionActive) return '—';
@@ -854,12 +912,6 @@
     if (resetTimer) clearTimeout(resetTimer);
   });
 
-  // ─── Wheel labels (built once) ────────────────────────────────────
-  const wheelLabels = WHEEL_SEGMENTS.map((seg, i) => ({
-    angle: i * 36 + 18,
-    m: seg.m
-  }));
-
   // ─── Sidebar nav icons (inline SVG, currentColor) ─────────────────
   const navGameIcon = `
 <svg viewBox="0 0 18 18" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
@@ -884,10 +936,10 @@
 
 <div class="gmx-shell">
   <aside class="sb">
-    <a class="sb-brand" href="/">
+    <button class="sb-brand" type="button" onclick={() => (activeView = 'game')}>
       <span class="sb-mark">{@html jankenMascot({ size: 26 })}</span>
       <span class="sb-name">Jankenman</span>
-    </a>
+    </button>
 
     <nav class="sb-nav">
       <button
@@ -930,7 +982,7 @@
           <span class="m-v">{kpiTvl}<span class="m-u">ETH</span></span>
         </div>
         <div class="metric vrf-metric">
-          <span class="m-k">VRF COMMIT</span>
+          <span class="m-k">VRF</span>
           <span class="m-v">#{kpiVrf}</span>
         </div>
       </div>
@@ -966,11 +1018,7 @@
               />
               <div class="status-line {statusKind}">
                 <span class="status-dot"></span>
-                {#if statusHtml}
-                  <span class="status-text">{@html statusText}</span>
-                {:else}
-                  <span class="status-text">{statusText || i18n.t('janken.ready')}</span>
-                {/if}
+                <span class="status-text">{statusText || i18n.t('janken.ready')}</span>
               </div>
             </div>
           </div>
@@ -1079,30 +1127,55 @@
         </section>
       {:else if activeView === 'lp'}
         <section class="lp-grid">
-          <div class="lp-card">
-            <header class="card-head">
-              <h3>{i18n.t('janken.yourPos')}</h3>
-              <span class="card-tag">{posPct}</span>
+          <div class="lp-card lp-vault">
+            <header class="card-head lp-vault-head">
+              <div>
+                <span class="card-kicker">{i18n.t('janken.lp.vaultKicker')}</span>
+                <h3>{i18n.t('janken.lp.vaultTitle')}</h3>
+              </div>
+              <span class="card-tag proof-tag">depositLP / withdrawLP</span>
             </header>
-            <div class="kpis-3">
-              <div class="kpi-item">
-                <span class="m-k">{i18n.t('janken.myShares')}</span>
-                <span class="m-v">{posShares}</span>
+
+            <div class="lp-hero-metrics">
+              <div class="lp-main-value">
+                <span class="m-k">{i18n.t('janken.lp.poolAssets')}</span>
+                <strong>{poolTotal}<span>ETH</span></strong>
+                <small>{i18n.t('janken.lp.poolAssetsHint')}</small>
               </div>
-              <div class="kpi-item">
-                <span class="m-k">{i18n.t('janken.myClaim')}</span>
-                <span class="m-v">{posClaimEth}<span class="m-u">ETH</span></span>
+              <div class="lp-stat-stack">
+                <div class="kpi-item">
+                  <span class="m-k">{i18n.t('janken.lp.sharePrice')}</span>
+                  <span class="m-v">{kpiPrice}<span class="m-u">ETH</span></span>
+                </div>
+                <div class="kpi-item">
+                  <span class="m-k">{i18n.t('janken.lp.totalShares')}</span>
+                  <span class="m-v">{kpiShares}</span>
+                  <span class="m-sub">{i18n.t('janken.lp.totalSharesHint')}</span>
+                </div>
               </div>
-              <div class="kpi-item">
-                <span class="m-k">{i18n.t('janken.poolShare')}</span>
-                <span class="m-v">{posPct}</span>
+            </div>
+
+            <div class="lp-flow-map" aria-label={i18n.t('janken.lp.flow')}>
+              <div class="flow-node player">
+                <span class="flow-label">{i18n.t('janken.lp.playerBets')}</span>
+                <strong>{i18n.t('janken.lp.lossesIn')}</strong>
+              </div>
+              <div class="flow-arrow in">→</div>
+              <div class="flow-node vault">
+                <span class="flow-label">Jankenman</span>
+                <strong>{i18n.t('janken.lp.vault')}</strong>
+              </div>
+              <div class="flow-arrow out">→</div>
+              <div class="flow-node payout">
+                <span class="flow-label">{i18n.t('janken.lp.winPayouts')}</span>
+                <strong>{i18n.t('janken.lp.poolPays')}</strong>
               </div>
             </div>
 
             <div class="pool-bar-wrap">
               <div class="pool-bar-head">
-                <span>{i18n.t('janken.poolBreakdown')}</span>
-                <span>{poolTotal} ETH</span>
+                <span>{i18n.t('janken.lp.ownership')}</span>
+                <span>{posPct}</span>
               </div>
               <div class="pool-bar">
                 <div class="mine" style="width: {poolBarMine}%"></div>
@@ -1114,22 +1187,61 @@
               </div>
             </div>
 
+            <div class="lp-risk-grid">
+              <div class="risk-card edge">
+                <span>{i18n.t('janken.lp.edge')}</span>
+                <strong>+7%</strong>
+                <small>{i18n.t('janken.lp.edgeHint')}</small>
+              </div>
+              <div class="risk-card cap">
+                <span>{i18n.t('janken.lp.maxPayout')}</span>
+                <strong>{lpMaxPayoutCap}<em>ETH</em></strong>
+                <small>{i18n.t('janken.lp.maxPayoutHint')}</small>
+              </div>
+              <div class="risk-card vrf">
+                <span>{i18n.t('janken.lp.randomness')}</span>
+                <strong>VRF</strong>
+                <small>{i18n.t('janken.lp.randomnessHint')}</small>
+              </div>
+            </div>
+
             <div class="defi-note">{@html i18n.t('janken.defiNote')}</div>
           </div>
 
           <aside class="lp-card slim">
             <header class="card-head">
-              <h3>{i18n.t('janken.manage')}</h3>
+              <div>
+                <span class="card-kicker">{i18n.t('janken.yourPos')}</span>
+                <h3>{i18n.t('janken.manage')}</h3>
+              </div>
+              <span class="card-tag">{posPct}</span>
             </header>
 
+            <div class="lp-position-card">
+              <div>
+                <span>{i18n.t('janken.myClaim')}</span>
+                <strong>{posClaimEth}<em>ETH</em></strong>
+              </div>
+              <div>
+                <span>{i18n.t('janken.myShares')}</span>
+                <strong>{posShares}</strong>
+              </div>
+            </div>
+
             <div class="lp-form">
-              <div class="lp-section">
-                <span class="lp-hint">{i18n.t('janken.depositLabel')}</span>
+              <div class="lp-section deposit">
+                <div class="lp-section-head">
+                  <span class="lp-action-badge">{i18n.t('janken.lp.mint')}</span>
+                  <span class="lp-hint">{i18n.t('janken.depositLabel')}</span>
+                </div>
                 <div class="slip-input">
                   <input type="number" min="0.001" step="0.001" bind:value={lpAmount} />
                   <span class="unit">ETH</span>
                 </div>
-                <span class="lp-hint">{depositPreview}</span>
+                <div class="lp-preview-grid">
+                  <span>{i18n.t('janken.lp.mintedShares')} <b>{depositPreview}</b></span>
+                  <span>{i18n.t('janken.lp.afterDeposit')} <b>{lpAfterDepositPct}</b></span>
+                </div>
                 <button class="big-cta success" onclick={lpDeposit}>
                   {i18n.t('janken.lpDeposit')}
                 </button>
@@ -1137,8 +1249,11 @@
 
               <div class="lp-divider"></div>
 
-              <div class="lp-section">
-                <span class="lp-hint">{i18n.t('janken.withdrawLabel')}</span>
+              <div class="lp-section withdraw">
+                <div class="lp-section-head">
+                  <span class="lp-action-badge burn">{i18n.t('janken.lp.burn')}</span>
+                  <span class="lp-hint">{i18n.t('janken.withdrawLabel')}</span>
+                </div>
                 <div class="slip-input">
                   <input
                     type="number"
@@ -1149,7 +1264,10 @@
                   />
                   <button class="preset inline" onclick={lpMax}>{i18n.t('janken.max')}</button>
                 </div>
-                <span class="lp-hint">{withdrawPreview}</span>
+                <div class="lp-preview-grid">
+                  <span>{i18n.t('janken.lp.withdrawValue')} <b>{lpWithdrawValue}</b></span>
+                  <span>{i18n.t('janken.lp.contractPreview')} <b>{withdrawPreview}</b></span>
+                </div>
                 <button class="big-cta danger" onclick={lpWithdraw}>
                   {i18n.t('janken.lpWithdraw')}
                 </button>
@@ -1262,7 +1380,13 @@
     onkeydown={(e) => e.key === 'Escape' && (modalOpen = false)}
     role="presentation"
   >
-    <div class="modal" onclick={(e) => e.stopPropagation()} role="dialog" tabindex="-1">
+    <div
+      class="modal"
+      onclick={(e) => e.stopPropagation()}
+      onkeydown={(e) => e.stopPropagation()}
+      role="dialog"
+      tabindex="-1"
+    >
       <h3>{i18n.t('janken.modal.title')}</h3>
       <p class="sub">{@html i18n.t('janken.modal.sub')}</p>
 
@@ -1350,12 +1474,6 @@
     letter-spacing: -0.005em;
   }
 
-  :global(body) {
-    background: var(--cream);
-    padding: 0;
-    font-family: var(--font-sans);
-  }
-
   /* ─── Sidebar ──────────────────────────────────────────────── */
   .sb {
     background: var(--gmx-surface);
@@ -1371,10 +1489,17 @@
   .sb-brand {
     display: flex;
     align-items: center;
+    justify-content: center;
     gap: 10px;
+    width: 100%;
     padding: 8px 10px 18px;
+    appearance: none;
+    border: 0;
+    background: transparent;
+    font: inherit;
     text-decoration: none;
     color: var(--gmx-text);
+    cursor: pointer;
   }
   .sb-brand:hover {
     color: var(--gmx-text);
@@ -1478,22 +1603,6 @@
     top: 0;
     z-index: 10;
   }
-  .pair {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    padding: 6px 12px;
-    background: var(--gmx-card);
-    border: 1px solid var(--gmx-line);
-    border-radius: var(--r-md);
-    flex-shrink: 0;
-  }
-  .pair-name {
-    font-weight: 700;
-    font-size: 13.5px;
-    letter-spacing: -0.01em;
-  }
-
   .topbar-metrics {
     display: flex;
     gap: 32px;
@@ -1599,195 +1708,6 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
-  }
-
-  /* ─── Arcade cabinet (GMX-fied — legacy CSS, no longer rendered) ──── */
-  .arcade-cabinet {
-    background: linear-gradient(180deg, #0e1530 0%, #050a1c 100%);
-    border: 1px solid var(--gmx-line-2);
-    border-radius: var(--r-md);
-    padding: 6px;
-    position: relative;
-  }
-  .cabinet-marquee {
-    background: linear-gradient(180deg, var(--tk-blue) 0%, var(--tk-blue-deep) 100%);
-    border: 1px solid rgba(0, 0, 0, 0.4);
-    border-radius: 8px 8px 4px 4px;
-    padding: 8px 14px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 10px;
-  }
-  .cabinet-marquee .mt {
-    font-weight: 700;
-    letter-spacing: 0.32em;
-    font-size: 13px;
-    color: #fff;
-    text-shadow:
-      0 0 10px rgba(255, 255, 255, 0.6),
-      0 0 18px var(--gmx-primary-glow);
-  }
-  .cabinet-marquee .ml {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: #ffe29a;
-    box-shadow:
-      0 0 10px #ffe29a,
-      0 0 4px #fff;
-    animation: marquee-blink 1.3s infinite;
-  }
-  .cabinet-marquee .ml:nth-child(1) { animation-delay: 0s; }
-  .cabinet-marquee .ml:nth-child(2) { animation-delay: 0.15s; }
-  .cabinet-marquee .ml:nth-child(3) { animation-delay: 0.3s; }
-  .cabinet-marquee .ml:nth-child(5) { animation-delay: 0.45s; }
-  .cabinet-marquee .ml:nth-child(6) { animation-delay: 0.6s; }
-  .cabinet-marquee .ml:nth-child(7) { animation-delay: 0.75s; }
-  @keyframes marquee-blink {
-    0%, 100% { opacity: 0.35; transform: scale(0.8); }
-    50% { opacity: 1; transform: scale(1.15); }
-  }
-
-  .cabinet-screen {
-    margin: 6px 2px 2px;
-    background: radial-gradient(ellipse at center, #0d1a40 0%, #050b22 100%);
-    border: 1px solid rgba(0, 0, 0, 0.6);
-    border-radius: 8px;
-    padding: 24px 20px 18px;
-    min-height: 380px;
-    position: relative;
-    overflow: hidden;
-  }
-  .cabinet-screen::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background: repeating-linear-gradient(
-      0deg,
-      rgba(255, 255, 255, 0.025) 0px,
-      rgba(255, 255, 255, 0.025) 1px,
-      transparent 1px,
-      transparent 3px
-    );
-    pointer-events: none;
-    z-index: 2;
-  }
-
-  .jk-stage {
-    position: relative;
-    z-index: 1;
-    width: min(360px, 80vw);
-    aspect-ratio: 1;
-    margin: 0 auto;
-  }
-  .jk-pointer {
-    position: absolute;
-    top: -4px;
-    left: 50%;
-    transform: translateX(-50%);
-    width: 0;
-    height: 0;
-    border-left: 12px solid transparent;
-    border-right: 12px solid transparent;
-    border-top: 22px solid #ffe29a;
-    filter: drop-shadow(0 0 10px rgba(255, 226, 154, 0.9));
-    z-index: 10;
-  }
-  .jk-ring {
-    position: absolute;
-    inset: 0;
-    border-radius: 50%;
-    border: 3px solid #000;
-    box-shadow:
-      0 0 0 2px rgba(0, 0, 0, 0.4),
-      0 0 30px var(--gmx-primary-glow),
-      inset 0 0 20px rgba(0, 0, 0, 0.25);
-    background: conic-gradient(
-      from -18deg,
-      #ffd3df 0 36deg,
-      #ffc0d0 36deg 72deg,
-      #ffd3df 72deg 108deg,
-      #ffe29a 108deg 144deg,
-      #ffd3df 144deg 180deg,
-      #ffc0d0 180deg 216deg,
-      #d7b5f5 216deg 252deg,
-      #ffd3df 252deg 288deg,
-      #ffc0d0 288deg 324deg,
-      #ff8a7e 324deg 360deg
-    );
-  }
-  .jk-ring svg {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    pointer-events: none;
-  }
-  .jk-hub-ring {
-    position: absolute;
-    inset: 28%;
-    border-radius: 50%;
-    background: radial-gradient(circle at 35% 30%, #cff0db 0%, #b5ead7 60%, #8fd6b9 100%);
-    border: 2px solid #000;
-    box-shadow:
-      0 0 16px rgba(143, 214, 185, 0.35),
-      inset 0 0 14px rgba(0, 0, 0, 0.15);
-    z-index: 2;
-  }
-  .jk-display {
-    position: absolute;
-    inset: 37%;
-    border-radius: 8px;
-    background: radial-gradient(circle at 50% 50%, #3a0c0c 0%, #150303 85%);
-    border: 2px solid #000;
-    box-shadow:
-      inset 0 0 24px rgba(255, 40, 40, 0.35),
-      0 0 22px rgba(255, 40, 40, 0.4);
-    display: grid;
-    place-items: center;
-    z-index: 3;
-    overflow: hidden;
-  }
-  .jk-display::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background-image:
-      repeating-linear-gradient(0deg, transparent 0 2px, rgba(255, 0, 0, 0.12) 2px 3px),
-      repeating-linear-gradient(90deg, transparent 0 2px, rgba(255, 0, 0, 0.12) 2px 3px);
-    mix-blend-mode: screen;
-    pointer-events: none;
-  }
-  .jk-display-emoji {
-    position: relative;
-    z-index: 1;
-    font-size: clamp(48px, 9vw, 72px);
-    line-height: 1;
-    filter: drop-shadow(0 0 6px #ff2a2a) drop-shadow(0 0 12px #ff4040) saturate(1.4);
-    transition: transform 0.08s ease;
-  }
-  .jk-display.cycling .jk-display-emoji {
-    animation: display-flicker 0.12s infinite;
-  }
-  @keyframes display-flicker {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.82; }
-  }
-  .jk-display.result-win {
-    box-shadow:
-      inset 0 0 24px rgba(0, 186, 114, 0.45),
-      0 0 22px rgba(0, 186, 114, 0.55);
-  }
-  .jk-display.result-lose {
-    box-shadow:
-      inset 0 0 24px rgba(255, 92, 92, 0.45),
-      0 0 22px rgba(255, 92, 92, 0.55);
-  }
-  .jk-display.result-draw {
-    box-shadow:
-      inset 0 0 24px rgba(255, 200, 87, 0.45),
-      0 0 22px rgba(255, 200, 87, 0.55);
   }
 
   .status-line {
@@ -2090,35 +2010,6 @@
     background: var(--gmx-error-soft);
   }
 
-  /* ─── Execution details rows ───────────────────────────────── */
-  .exec {
-    border-top: 1px solid var(--gmx-line);
-    padding-top: 10px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .exec-row {
-    display: flex;
-    justify-content: space-between;
-    font-size: 13.5px;
-    align-items: baseline;
-    padding: 2px 0;
-  }
-  .exec-row .k {
-    color: var(--gmx-text-2);
-  }
-  .exec-row .v {
-    color: var(--gmx-text);
-    font-variant-numeric: tabular-nums;
-    font-weight: 500;
-  }
-  .exec-row .v.neg {
-    color: var(--gmx-error);
-  }
-  .exec-row .v.pos {
-    color: var(--gmx-success);
-  }
   .mono {
     font-family: var(--font-mono);
     font-feature-settings: 'tnum';
@@ -2201,12 +2092,6 @@
     color: var(--gmx-text-2);
     font-variant-numeric: tabular-nums;
     font-weight: 500;
-  }
-  .kpis-3 {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-    gap: 10px;
-    margin-bottom: 16px;
   }
   .kpi-item {
     display: flex;
@@ -2593,6 +2478,815 @@
     }
     .content {
       padding: 16px 12px 32px;
+    }
+  }
+
+  /* Proof Arcade skin for the play terminal. */
+  .gmx-shell {
+    --gmx-bg: var(--ds-bg-base);
+    --gmx-surface: var(--ds-surface-1);
+    --gmx-card: var(--ds-surface-2);
+    --gmx-card-2: var(--ds-surface-3);
+    --gmx-line: var(--ds-border-subtle);
+    --gmx-line-2: var(--ds-border-default);
+    --gmx-line-3: var(--ds-border-strong);
+    --gmx-primary: var(--button-primary-bg);
+    --gmx-primary-hover: var(--button-primary-hover);
+    --gmx-primary-soft: var(--ds-glow-play-soft);
+    --gmx-primary-glow: var(--ds-glow-play);
+    --gmx-text: var(--ink);
+    --gmx-text-2: var(--ink-soft);
+    --gmx-text-3: var(--ink-faint);
+    --gmx-success: var(--ds-accent-led);
+    --gmx-success-soft: color-mix(in srgb, var(--ds-accent-led) 13%, transparent);
+    --gmx-error: var(--ds-accent-danger);
+    --gmx-error-soft: color-mix(in srgb, var(--ds-accent-danger) 14%, transparent);
+    --gmx-warn: var(--ds-accent-warn);
+    --gmx-warn-soft: var(--ds-glow-warn-soft);
+    grid-template-columns: 236px minmax(0, 1fr);
+    background:
+      var(--verifier-grid),
+      linear-gradient(135deg, var(--ds-bg-base) 0%, var(--ds-bg-raised) 52%, var(--color-carbon-990) 100%);
+    background-size: 42px 42px, 42px 42px, auto;
+  }
+
+  .gmx-main {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .topbar,
+  .content {
+    position: relative;
+    z-index: 1;
+  }
+
+  .sb {
+    background: var(--ticket-stripe), var(--ds-bg-raised);
+    border-right: 1px solid var(--ds-border-default);
+    box-shadow: 16px 0 38px rgba(0, 0, 0, 0.28);
+  }
+
+  .sb-brand {
+    min-height: 72px;
+    gap: 12px;
+    padding: 10px 14px;
+    border: 1px solid var(--ds-border-default);
+    background: color-mix(in srgb, var(--ds-bg-base) 72%, transparent);
+    border-radius: 12px;
+    margin-bottom: 10px;
+  }
+
+  .sb-mark {
+    flex: 0 0 auto;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    background: var(--button-primary-bg);
+    border: var(--border-bold) solid var(--button-primary-border);
+    box-shadow: 3px 3px 0 var(--color-carbon-990);
+    padding: 4px;
+  }
+
+  .sb-name {
+    font-family: var(--font-display);
+    font-size: 20px;
+    line-height: 1;
+    letter-spacing: 0;
+    text-align: center;
+  }
+
+  .sb-nav {
+    gap: 8px;
+  }
+
+  .sb-item {
+    border: 1px solid transparent;
+    border-radius: 10px;
+    font-weight: 700;
+    letter-spacing: 0;
+  }
+
+  .sb-item:hover {
+    border-color: rgba(255, 247, 223, 0.12);
+    background: rgba(255, 247, 223, 0.06);
+  }
+
+  .sb-item.active {
+    background: var(--button-primary-bg);
+    border-color: var(--button-primary-border);
+    color: var(--button-primary-text);
+    box-shadow: 4px 4px 0 var(--color-carbon-990);
+  }
+
+  .sb-foot {
+    border-top-color: var(--ds-border-default);
+  }
+
+  .sb-back {
+    color: var(--ds-accent-play);
+    border: 1px solid var(--ds-border-default);
+    background: color-mix(in srgb, var(--ds-bg-base) 50%, transparent);
+  }
+
+  .topbar {
+    min-height: 76px;
+    padding: 14px 28px;
+    background:
+      repeating-linear-gradient(
+        90deg,
+        color-mix(in srgb, var(--ds-accent-play) 8%, transparent) 0 16px,
+        transparent 16px 34px
+      ),
+      color-mix(in srgb, var(--ds-bg-base) 92%, transparent);
+    border-bottom: 1px solid var(--ds-border-default);
+    backdrop-filter: blur(14px) saturate(130%);
+    -webkit-backdrop-filter: blur(14px) saturate(130%);
+  }
+
+  .topbar-metrics {
+    gap: 12px;
+  }
+
+  .metric {
+    min-width: 150px;
+    padding: 8px 12px;
+    border: 1px solid var(--ds-border-subtle);
+    border-radius: 9px;
+    background: color-mix(in srgb, var(--ds-surface-1) 82%, transparent);
+  }
+
+  .metric .m-k,
+  .slip-field-head,
+  .pos-table th,
+  .pos-raw .raw-label,
+  .kpi-item .m-k,
+  .modal-field label {
+    letter-spacing: 0;
+  }
+
+  .metric .m-v,
+  .kpi-item .m-v {
+    font-family: var(--font-mono);
+    font-weight: 700;
+  }
+
+  .metric.vrf-metric .m-v {
+    color: var(--ds-accent-led);
+    text-shadow: 0 0 14px var(--ds-glow-led);
+  }
+
+  .connect {
+    background: var(--button-primary-bg);
+    border: 1px solid var(--button-primary-border);
+    color: var(--button-primary-text);
+    border-radius: 8px;
+    box-shadow: 4px 4px 0 var(--color-carbon-990);
+    font-weight: 800;
+    letter-spacing: 0;
+  }
+
+  .connect:hover:not(:disabled) {
+    background: var(--button-primary-hover);
+  }
+
+  .content {
+    padding: 26px 28px 44px;
+    gap: 18px;
+  }
+
+  .game-grid {
+    grid-template-columns: minmax(420px, 1fr) minmax(360px, 440px);
+    gap: 18px;
+    align-items: start;
+  }
+
+  .board-panel,
+  .slip-panel,
+  .lp-card,
+  .lb-card,
+  .positions-panel,
+  .modal {
+    border-radius: var(--panel-radius);
+    border: 1px solid var(--panel-border);
+    background: var(--panel-bg);
+    box-shadow: var(--panel-shadow);
+  }
+
+  .board-panel {
+    position: relative;
+    padding: 22px;
+    overflow: hidden;
+  }
+
+  .cabinet-host {
+    gap: 16px;
+  }
+
+  .status-line {
+    border-radius: 8px;
+    background:
+      linear-gradient(90deg, rgba(45, 240, 165, 0.08) 0 1px, transparent 1px),
+      var(--color-carbon-990);
+    background-size: 10px 100%;
+    border-color: color-mix(in srgb, var(--ds-accent-led) 32%, transparent);
+    color: var(--ds-accent-led);
+    letter-spacing: 0;
+  }
+
+  .slip-panel {
+    padding: 18px;
+    gap: 18px;
+  }
+
+  .session-row,
+  .hand-toggle,
+  .slip-input,
+  .mult,
+  .kpi-item,
+  .pos-raw code,
+  .pt-count {
+    background: color-mix(in srgb, var(--ds-bg-base) 72%, transparent);
+    border-color: var(--ds-border-subtle);
+  }
+
+  .session-row {
+    border-style: dashed;
+  }
+
+  .session-row .badge {
+    border-radius: 6px;
+    letter-spacing: 0;
+  }
+
+  .session-row .badge.active {
+    color: #07150e;
+    background: var(--ds-accent-led);
+  }
+
+  .session-row .badge.idle {
+    color: var(--button-primary-text);
+    background: var(--button-primary-bg);
+  }
+
+  .hand-toggle {
+    padding: 5px;
+    gap: 5px;
+  }
+
+  .ht-btn {
+    border-radius: 7px;
+    letter-spacing: 0;
+  }
+
+  .ht-btn.active {
+    border: 1px solid var(--button-primary-border);
+    box-shadow: 3px 3px 0 var(--color-carbon-990);
+  }
+
+  .slip-input {
+    border-radius: 10px;
+  }
+
+  .slip-input input {
+    font-family: var(--font-mono);
+    letter-spacing: 0;
+  }
+
+  .preset {
+    border-radius: 7px;
+    letter-spacing: 0;
+  }
+
+  .preset:hover {
+    border-color: var(--ds-border-strong);
+    color: var(--ds-accent-play);
+  }
+
+  .mult-grid {
+    gap: 6px;
+  }
+
+  .mult {
+    border-radius: 8px;
+  }
+
+  .mult .mm {
+    color: var(--ds-accent-play);
+    font-family: var(--font-mono);
+  }
+
+  .big-cta {
+    border-radius: 8px;
+    background: var(--button-primary-bg);
+    border: 1px solid var(--button-primary-border);
+    color: var(--button-primary-text);
+    box-shadow: 5px 5px 0 var(--color-carbon-990);
+    font-weight: 800;
+    letter-spacing: 0;
+  }
+
+  .big-cta:not(:disabled):hover {
+    background: var(--button-primary-hover);
+  }
+
+  .big-cta:disabled {
+    border-color: var(--ds-border-subtle);
+    box-shadow: none;
+  }
+
+  .big-cta.success {
+    background: var(--ds-accent-led);
+    color: #07150e;
+  }
+
+  .big-cta.danger {
+    background: transparent;
+    border-color: var(--ds-accent-danger);
+    color: var(--ds-accent-danger);
+    box-shadow: none;
+  }
+
+  .s-btn {
+    border-radius: 7px;
+    letter-spacing: 0;
+  }
+
+  .s-btn.primary {
+    background: var(--button-primary-bg);
+    border-color: var(--button-primary-border);
+    color: var(--button-primary-text);
+  }
+
+  .s-btn.primary:hover:not(:disabled) {
+    background: var(--button-primary-hover);
+  }
+
+  .s-btn.warn {
+    color: var(--ds-accent-danger);
+    border-color: color-mix(in srgb, var(--ds-accent-danger) 45%, transparent);
+  }
+
+  .card-head h3,
+  .lb-card h3 {
+    font-family: var(--font-display);
+    letter-spacing: 0;
+  }
+
+  .card-tag {
+    border: 1px solid var(--ds-border-default);
+    border-radius: 6px;
+    padding: 4px 8px;
+    background: color-mix(in srgb, var(--ds-accent-play) 8%, transparent);
+    color: var(--ds-accent-play);
+  }
+
+  .lp-grid {
+    grid-template-columns: minmax(0, 1.45fr) minmax(340px, 420px);
+    align-items: start;
+  }
+
+  .lp-vault {
+    position: relative;
+    overflow: hidden;
+    min-height: 620px;
+  }
+
+  .lp-vault-head {
+    align-items: flex-start;
+  }
+
+  .card-kicker {
+    display: block;
+    margin-bottom: 4px;
+    color: var(--ds-accent-led);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 800;
+    text-transform: uppercase;
+  }
+
+  .proof-tag {
+    color: var(--ds-accent-proof);
+    border-color: color-mix(in srgb, var(--ds-accent-proof) 35%, transparent);
+    background: color-mix(in srgb, var(--ds-accent-proof) 10%, transparent);
+    font-family: var(--font-mono);
+    white-space: nowrap;
+  }
+
+  .lp-hero-metrics {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(240px, 0.85fr);
+    gap: 14px;
+    margin-bottom: 16px;
+  }
+
+  .lp-main-value {
+    border: 1px solid var(--ds-border-default);
+    border-radius: 14px;
+    background:
+      linear-gradient(135deg, color-mix(in srgb, var(--ds-accent-led) 12%, transparent), transparent 58%),
+      color-mix(in srgb, var(--ds-bg-base) 70%, transparent);
+    padding: 22px;
+    min-height: 164px;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+  }
+
+  .lp-main-value .m-k,
+  .flow-label,
+  .risk-card span,
+  .lp-position-card span {
+    color: var(--ds-text-secondary);
+    font-size: 10.5px;
+    font-weight: 800;
+    text-transform: uppercase;
+  }
+
+  .lp-main-value strong {
+    color: var(--ds-text-primary);
+    font-family: var(--font-mono);
+    font-size: clamp(34px, 5vw, 58px);
+    line-height: 0.95;
+    letter-spacing: -0.04em;
+  }
+
+  .lp-main-value strong span,
+  .risk-card strong em,
+  .lp-position-card strong em {
+    margin-left: 6px;
+    color: var(--ds-text-secondary);
+    font-family: var(--font-sans);
+    font-size: 0.34em;
+    font-style: normal;
+    letter-spacing: 0;
+  }
+
+  .lp-main-value small,
+  .risk-card small,
+  .kpi-item .m-sub {
+    color: var(--ds-text-muted);
+    font-size: 11px;
+    line-height: 1.4;
+  }
+
+  .lp-stat-stack {
+    display: grid;
+    gap: 10px;
+  }
+
+  .lp-stat-stack .kpi-item {
+    min-height: 77px;
+  }
+
+  .lp-flow-map {
+    display: grid;
+    grid-template-columns: 1fr auto 1.1fr auto 1fr;
+    gap: 8px;
+    align-items: stretch;
+    margin: 14px 0 18px;
+  }
+
+  .flow-node {
+    border: 1px solid var(--ds-border-subtle);
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--ds-bg-base) 74%, transparent);
+    padding: 14px;
+    min-height: 92px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+
+  .flow-node strong {
+    color: var(--ds-text-primary);
+    font-family: var(--font-display);
+    font-size: 20px;
+    line-height: 1.05;
+  }
+
+  .flow-node.vault {
+    border-color: color-mix(in srgb, var(--ds-accent-led) 38%, transparent);
+    background:
+      linear-gradient(180deg, color-mix(in srgb, var(--ds-accent-led) 12%, transparent), transparent),
+      color-mix(in srgb, var(--ds-bg-base) 80%, transparent);
+  }
+
+  .flow-node.player {
+    border-color: color-mix(in srgb, var(--ds-accent-danger) 28%, transparent);
+  }
+
+  .flow-node.payout {
+    border-color: color-mix(in srgb, var(--ds-accent-play) 30%, transparent);
+  }
+
+  .flow-arrow {
+    align-self: center;
+    color: var(--ds-accent-play);
+    font-family: var(--font-mono);
+    font-weight: 900;
+  }
+
+  .flow-arrow.out {
+    color: var(--ds-accent-danger);
+  }
+
+  .lp-risk-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+    margin-top: 16px;
+  }
+
+  .risk-card {
+    min-height: 120px;
+    border: 1px solid var(--ds-border-subtle);
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--ds-bg-base) 68%, transparent);
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+
+  .risk-card strong {
+    color: var(--ds-accent-play);
+    font-family: var(--font-mono);
+    font-size: 30px;
+    line-height: 1;
+  }
+
+  .risk-card.edge strong,
+  .risk-card.vrf strong {
+    color: var(--ds-accent-led);
+  }
+
+  .lp-position-card {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-bottom: 16px;
+  }
+
+  .lp-position-card > div {
+    border: 1px solid var(--ds-border-subtle);
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--ds-bg-base) 72%, transparent);
+    padding: 14px;
+  }
+
+  .lp-position-card strong {
+    display: block;
+    margin-top: 8px;
+    color: var(--ds-text-primary);
+    font-family: var(--font-mono);
+    font-size: 17px;
+    line-height: 1;
+  }
+
+  .lp-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .lp-action-badge {
+    flex-shrink: 0;
+    border-radius: 6px;
+    border: 1px solid color-mix(in srgb, var(--ds-accent-led) 42%, transparent);
+    background: color-mix(in srgb, var(--ds-accent-led) 12%, transparent);
+    color: var(--ds-accent-led);
+    padding: 4px 8px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 800;
+    text-transform: uppercase;
+  }
+
+  .lp-action-badge.burn {
+    border-color: color-mix(in srgb, var(--ds-accent-danger) 42%, transparent);
+    background: color-mix(in srgb, var(--ds-accent-danger) 12%, transparent);
+    color: var(--ds-accent-danger);
+  }
+
+  .lp-preview-grid {
+    display: grid;
+    gap: 6px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--ds-bg-base) 58%, transparent);
+    border: 1px dashed var(--ds-border-subtle);
+    padding: 10px;
+  }
+
+  .lp-preview-grid span {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    color: var(--ds-text-secondary);
+    font-size: 11px;
+  }
+
+  .lp-preview-grid b {
+    color: var(--ds-text-primary);
+    font-family: var(--font-mono);
+    font-weight: 700;
+    text-align: right;
+  }
+
+  .pool-bar {
+    height: 16px;
+    border-radius: 6px;
+    border: 1px solid var(--ds-border-subtle);
+    background: var(--ds-bg-base);
+  }
+
+  .pool-bar .mine {
+    background: var(--ds-accent-led);
+  }
+
+  .pool-bar .rest {
+    background: repeating-linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--ds-accent-play) 18%, transparent) 0 12px,
+      color-mix(in srgb, var(--ds-accent-play) 6%, transparent) 12px 24px
+    );
+  }
+
+  .defi-note {
+    border-left-color: var(--ds-accent-play);
+    background: color-mix(in srgb, var(--ds-accent-play) 8%, transparent);
+    border-radius: 0 8px 8px 0;
+  }
+
+  .positions-panel {
+    overflow: hidden;
+  }
+
+  .pos-head {
+    background:
+      repeating-linear-gradient(
+        90deg,
+        color-mix(in srgb, var(--ds-accent-play) 6%, transparent) 0 18px,
+        transparent 18px 36px
+      ),
+      color-mix(in srgb, var(--ds-bg-base) 54%, transparent);
+    border-bottom-color: var(--ds-border-subtle);
+  }
+
+  .pt-btn {
+    letter-spacing: 0;
+  }
+
+  .pt-btn.active {
+    border-bottom-color: var(--ds-accent-play);
+  }
+
+  .pos-table th {
+    background: color-mix(in srgb, var(--ds-bg-base) 78%, transparent);
+  }
+
+  .pos-table td,
+  .pos-table th {
+    border-color: color-mix(in srgb, var(--ds-accent-play) 11%, transparent);
+  }
+
+  .outcome-pill {
+    border-radius: 5px;
+    letter-spacing: 0;
+  }
+
+  .outcome-pill.win {
+    color: #07150e;
+    background: var(--ds-accent-led);
+  }
+
+  .outcome-pill.draw {
+    color: var(--button-primary-text);
+    background: var(--button-primary-bg);
+  }
+
+  .outcome-pill.lose {
+    color: #fff7df;
+    background: var(--ds-accent-danger);
+  }
+
+  .modal-backdrop {
+    --gmx-bg: var(--ds-bg-base);
+    --gmx-surface: var(--ds-surface-1);
+    --gmx-card: var(--ds-surface-2);
+    --gmx-line: var(--ds-border-subtle);
+    --gmx-line-2: var(--ds-border-default);
+    --gmx-line-3: var(--ds-border-strong);
+    --gmx-text: var(--ink);
+    --gmx-text-2: var(--ink-soft);
+    --gmx-text-3: var(--ink-faint);
+    --gmx-primary: var(--button-primary-bg);
+    background: rgba(5, 5, 4, 0.76);
+    backdrop-filter: blur(8px) saturate(130%);
+  }
+
+  .modal {
+    background:
+      repeating-linear-gradient(
+        135deg,
+        color-mix(in srgb, var(--ds-accent-play) 7%, transparent) 0 12px,
+        transparent 12px 26px
+      ),
+      var(--ds-surface-1);
+  }
+
+  .modal h3 {
+    font-family: var(--font-display);
+    letter-spacing: 0;
+  }
+
+  @media (max-width: 1100px) {
+    .game-grid {
+      grid-template-columns: 1fr;
+    }
+
+    .lp-grid,
+    .lp-hero-metrics {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  @media (max-width: 720px) {
+    .gmx-shell {
+      grid-template-columns: 1fr;
+    }
+
+    .gmx-main::before {
+      display: none;
+    }
+
+    .sb {
+      background: var(--ds-bg-raised);
+      border-right: 0;
+      border-bottom: 1px solid rgba(255, 216, 77, 0.18);
+    }
+
+    .sb-brand {
+      width: auto;
+      justify-content: flex-start;
+      padding: 4px 8px 4px 0;
+      min-height: auto;
+      margin-bottom: 0;
+      border: 0;
+      background: transparent;
+    }
+
+    .sb-mark {
+      width: 30px;
+      height: 30px;
+      box-shadow: 2px 2px 0 var(--color-carbon-990);
+    }
+
+    .topbar {
+      min-height: auto;
+      padding: 12px;
+    }
+
+    .metric {
+      min-width: 126px;
+      padding: 7px 9px;
+    }
+
+    .content {
+      padding: 14px 12px 32px;
+    }
+
+    .board-panel,
+    .slip-panel,
+    .lp-card,
+    .lb-card,
+    .positions-panel {
+      border-radius: 12px;
+    }
+
+    .game-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .lp-flow-map {
+      grid-template-columns: 1fr;
+    }
+
+    .flow-arrow {
+      transform: rotate(90deg);
+      justify-self: center;
+    }
+
+    .lp-risk-grid,
+    .lp-position-card {
+      grid-template-columns: 1fr;
+    }
+
+    .lp-main-value {
+      min-height: 140px;
+      padding: 18px;
     }
   }
 </style>

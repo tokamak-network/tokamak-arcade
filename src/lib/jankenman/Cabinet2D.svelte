@@ -604,4 +604,124 @@
   .cab-screen {
     container-type: inline-size;
   }
+
+  /* Proof Arcade cabinet skin: hardware object, not a flat game card. */
+  .cab {
+    position: relative;
+    max-width: 560px;
+    border: 2px solid var(--color-carbon-990);
+    border-radius: 16px;
+    background: linear-gradient(180deg, var(--ds-text-primary) 0%, var(--color-cream-300) 100%);
+    box-shadow: var(--hardware-shadow), inset 0 2px 0 rgba(255, 255, 255, 0.62);
+  }
+
+  .cab-bezel {
+    background:
+      var(--ticket-stripe),
+      var(--ds-bg-base);
+    border: 2px solid var(--color-carbon-990);
+    border-radius: 10px;
+    box-shadow: inset 0 0 0 1px rgba(255, 247, 223, 0.12);
+  }
+
+  .cab-screen {
+    border: 2px solid var(--color-carbon-990);
+    border-radius: 6px;
+    background:
+      linear-gradient(90deg, rgba(255, 247, 223, 0.12) 0 1px, transparent 1px),
+      linear-gradient(180deg, var(--color-screen-400) 0%, var(--ds-accent-proof) 72%, var(--ds-accent-proof-strong) 100%);
+    background-size: 18px 100%, auto;
+  }
+
+  .cab-screen::after {
+    background:
+      repeating-linear-gradient(
+        0deg,
+        rgba(0, 0, 0, 0.10) 0,
+        rgba(0, 0, 0, 0.10) 1px,
+        transparent 1px,
+        transparent 4px
+      ),
+      linear-gradient(180deg, rgba(255, 247, 223, 0.08), transparent 34%);
+  }
+
+  .cab-wheel svg {
+    filter:
+      drop-shadow(0 4px 0 rgba(0, 0, 0, 0.42))
+      drop-shadow(0 14px 16px rgba(0, 0, 0, 0.32));
+  }
+
+  .cab-pointer {
+    border-top-color: var(--error);
+    filter: drop-shadow(0 2px 0 var(--color-carbon-990));
+  }
+
+  .cab-led {
+    border: 2px solid var(--color-carbon-990);
+    box-shadow:
+      inset 0 0 20px rgba(0, 0, 0, 0.72),
+      0 0 18px var(--ds-glow-led),
+      0 3px 0 rgba(0, 0, 0, 0.45);
+  }
+
+  .cab-rim,
+  .cab-label {
+    font-family: var(--font-display);
+    letter-spacing: 0;
+  }
+
+  .cab-rim {
+    font-size: 0.92rem;
+  }
+
+  .cab-speakers {
+    background:
+      repeating-linear-gradient(
+        90deg,
+        rgba(9, 8, 6, 0.08) 0 12px,
+        transparent 12px 24px
+      ),
+      color-mix(in srgb, var(--ds-accent-play) 36%, var(--ds-text-primary) 64%);
+    border-left: 2px solid var(--color-carbon-990);
+    border-right: 2px solid var(--color-carbon-990);
+    border-bottom: 2px solid var(--color-carbon-990);
+  }
+
+  .cab-strip {
+    border-color: var(--color-carbon-990);
+    background: var(--ds-surface-1);
+  }
+
+  .cab-speaker {
+    border-color: var(--color-carbon-990);
+  }
+
+  .cab-deck {
+    border: 2px solid var(--color-carbon-990);
+    background:
+      linear-gradient(135deg, rgba(255, 104, 74, 0.18) 0 18px, transparent 18px),
+      var(--ds-accent-play);
+    box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.52);
+  }
+
+  .cab-cap {
+    border-color: var(--color-carbon-990);
+  }
+
+  .cab-btn.selected .cab-cap {
+    outline-color: var(--ds-text-primary);
+  }
+
+  .cab-label {
+    color: var(--button-primary-text);
+    font-size: 0.95rem;
+  }
+
+  @media (max-width: 620px) {
+    .cab {
+      box-shadow:
+        6px 6px 0 var(--color-carbon-990),
+        0 18px 36px rgba(0, 0, 0, 0.38);
+    }
+  }
 </style>

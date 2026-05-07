@@ -11,7 +11,7 @@ const DICT: Record<Lang, Record<string, string>> = {
     'common.retry': 'retry',
     'common.noWallet': 'no wallet',
     'common.footer':
-      '로컬 데브넷에서 실행: <code>./scripts/arcade.sh</code> · MetaMask를 <code>localhost:8545</code>에 연결 · <a href="https://tokamak.network" target="_blank" rel="noopener">Backed by Tokamak Network</a>',
+      '로컬 데브넷에서 실행: <code>./scripts/arcade.sh</code> · MetaMask를 <code>127.0.0.1:9545</code>에 연결 · <a href="https://tokamak.network" target="_blank" rel="noopener">Backed by Tokamak Network</a>',
     'common.vrf.waking': 'waking up…',
     'common.vrf.offline': 'RPC offline',
     'common.back.landing': '← 랜딩으로',
@@ -119,6 +119,32 @@ const DICT: Record<Lang, Record<string, string>> = {
     'janken.manage.tag': 'shares = amount × totalShares / TVL',
     'janken.depositLabel': 'ETH 예치 → LP 지분 발행',
     'janken.withdrawLabel': '지분 소각 → ETH 수령',
+    'janken.lp.vaultKicker': '컨트랙트 회계',
+    'janken.lp.vaultTitle': 'LP Vault',
+    'janken.lp.poolAssets': 'LP 자산',
+    'janken.lp.poolAssetsHint': 'lpAssets()에 잠긴 실제 ETH',
+    'janken.lp.sharePrice': '지분 가격',
+    'janken.lp.totalShares': '총 지분',
+    'janken.lp.totalSharesHint': 'totalShares() 기준',
+    'janken.lp.flow': 'LP 수익과 지급 흐름',
+    'janken.lp.playerBets': '플레이어 라운드',
+    'janken.lp.lossesIn': '패배 베팅 유입',
+    'janken.lp.vault': 'LP 풀',
+    'janken.lp.winPayouts': '승리 라운드',
+    'janken.lp.poolPays': '배율 지급',
+    'janken.lp.ownership': '내 풀 소유권',
+    'janken.lp.edge': '장기 엣지',
+    'janken.lp.edgeHint': '플레이어 EV -7%가 풀 기대수익',
+    'janken.lp.maxPayout': '라운드 지급 한도',
+    'janken.lp.maxPayoutHint': '풀의 10% 캡 기준',
+    'janken.lp.randomness': '결과 소스',
+    'janken.lp.randomnessHint': 'house hand + multiplier',
+    'janken.lp.mint': 'mint shares',
+    'janken.lp.burn': 'burn shares',
+    'janken.lp.mintedShares': '발행 예상',
+    'janken.lp.afterDeposit': '예치 후 지분율',
+    'janken.lp.withdrawValue': '지분 가격 기준',
+    'janken.lp.contractPreview': '컨트랙트 미리보기',
     'janken.max': 'max',
     'janken.recent': '최근 라운드',
     'janken.col.outcome': '결과',
@@ -163,7 +189,7 @@ const DICT: Record<Lang, Record<string, string>> = {
     'janken.modal.receiptTimeout':
       '트랜잭션은 보냈지만 30초 안에 마이닝되지 않았어요. anvil이 실행 중인지 확인하고, MetaMask → 설정 → 고급 → "활동 데이터 초기화"로 nonce 캐시를 리셋한 뒤 다시 시도해 주세요.',
     'janken.modal.chainMismatch':
-      'MetaMask가 anvil 네트워크가 아닌 다른 체인에 있어요. MetaMask 상단 네트워크 드롭다운에서 "Enshrined VRF Devnet" (chainId 31337) 으로 전환한 뒤 다시 시도해 주세요.'
+      'MetaMask가 anvil 네트워크가 아닌 다른 체인에 있어요. MetaMask 상단 네트워크 드롭다운에서 "Enshrined VRF Devnet" (chainId 901005) 으로 전환한 뒤 다시 시도해 주세요.'
   },
 
   en: {
@@ -172,7 +198,7 @@ const DICT: Record<Lang, Record<string, string>> = {
     'common.retry': 'retry',
     'common.noWallet': 'no wallet',
     'common.footer':
-      'Run the local devnet: <code>./scripts/arcade.sh</code> · point MetaMask at <code>localhost:8545</code> · <a href="https://tokamak.network" target="_blank" rel="noopener">Backed by Tokamak Network</a>',
+      'Run the local devnet: <code>./scripts/arcade.sh</code> · point MetaMask at <code>127.0.0.1:9545</code> · <a href="https://tokamak.network" target="_blank" rel="noopener">Backed by Tokamak Network</a>',
     'common.vrf.waking': 'waking up…',
     'common.vrf.offline': 'RPC offline',
     'common.back.landing': '← back to landing',
@@ -281,6 +307,32 @@ const DICT: Record<Lang, Record<string, string>> = {
     'janken.manage.tag': 'shares = amount × totalShares / TVL',
     'janken.depositLabel': 'Deposit ETH → mint LP shares',
     'janken.withdrawLabel': 'Burn shares → receive ETH',
+    'janken.lp.vaultKicker': 'contract accounting',
+    'janken.lp.vaultTitle': 'LP Vault',
+    'janken.lp.poolAssets': 'LP assets',
+    'janken.lp.poolAssetsHint': 'real ETH locked in lpAssets()',
+    'janken.lp.sharePrice': 'share price',
+    'janken.lp.totalShares': 'total shares',
+    'janken.lp.totalSharesHint': 'from totalShares()',
+    'janken.lp.flow': 'LP yield and payout flow',
+    'janken.lp.playerBets': 'player rounds',
+    'janken.lp.lossesIn': 'losses flow in',
+    'janken.lp.vault': 'LP pool',
+    'janken.lp.winPayouts': 'winning rounds',
+    'janken.lp.poolPays': 'multiplier payouts',
+    'janken.lp.ownership': 'your pool ownership',
+    'janken.lp.edge': 'long-run edge',
+    'janken.lp.edgeHint': 'player EV -7% becomes pool expectancy',
+    'janken.lp.maxPayout': 'round payout cap',
+    'janken.lp.maxPayoutHint': '10% of pool cap',
+    'janken.lp.randomness': 'result source',
+    'janken.lp.randomnessHint': 'house hand + multiplier',
+    'janken.lp.mint': 'mint shares',
+    'janken.lp.burn': 'burn shares',
+    'janken.lp.mintedShares': 'mint preview',
+    'janken.lp.afterDeposit': 'share after deposit',
+    'janken.lp.withdrawValue': 'by share price',
+    'janken.lp.contractPreview': 'contract preview',
     'janken.max': 'max',
     'janken.recent': 'Recent rounds',
     'janken.col.outcome': 'outcome',
@@ -325,7 +377,7 @@ const DICT: Record<Lang, Record<string, string>> = {
     'janken.modal.receiptTimeout':
       'Transaction was broadcast but did not mine within 30s. Make sure anvil is running, then in MetaMask go to Settings → Advanced → "Clear activity tab data" to reset the nonce cache, and try again.',
     'janken.modal.chainMismatch':
-      'MetaMask is on a different chain than anvil. Switch the network dropdown at the top of MetaMask to "Enshrined VRF Devnet" (chainId 31337) and try again.'
+      'MetaMask is on a different chain than anvil. Switch the network dropdown at the top of MetaMask to "Enshrined VRF Devnet" (chainId 901005) and try again.'
   }
 };
 
@@ -339,9 +391,10 @@ function loadInitial(): Lang {
 }
 
 function createI18n() {
-  let current = $state<Lang>(loadInitial());
+  const initial = loadInitial();
+  let current = $state<Lang>(initial);
 
-  if (browser) document.documentElement.lang = current;
+  if (browser) document.documentElement.lang = initial;
 
   function set(lang: Lang) {
     if (lang !== 'ko' && lang !== 'en') return;
